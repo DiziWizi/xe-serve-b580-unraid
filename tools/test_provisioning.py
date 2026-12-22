@@ -154,12 +154,13 @@ def main() -> int:
             ("Qwen4-35B-A3B-exl3-3.65/config.json", PLAIN),
             ("PLE/ngram_lm4_row128.bin", SMALL),
             ("PLE/qwen4_mtp_1207_xebit4.safetensors", VISION),
+            ("PLE/qwen4_vision.safetensors", VISION),
         ]:
             f = m / rel
             assert f.is_file() and f.read_bytes() == data, rel
             assert (m / (rel + ".ok")).is_file(), rel + ".ok"
-        assert not (m / "PLE/qwen4_vision.safetensors").exists(), "vision must not download by default"
-        assert "--vision" not in p.stdout and "--no-vision" in p.stdout
+        assert f"--vision {m}/PLE/qwen4_vision.safetensors --vision-residency ram" in p.stdout, p.stdout
+        assert "--no-vision" not in p.stdout
 
         # 2. Re-run: markers skip every download.
         before = len(STATE["requests"])
@@ -168,11 +169,13 @@ def main() -> int:
         assert len(STATE["requests"]) == before, "re-run must not re-download"
         assert "downloading" not in p.stdout
 
-        # 3. Vision on: pulls the sidecar and passes it explicitly.
-        p = run(env_for("models1", fixtures, XES_VISION="true"), base)
+        # 3. Vision off: the sidecar is not downloaded and --no-vision is passed.
+        mvo = tmp / "models-vision-off"
+        p = run(env_for("models-vision-off", fixtures, XES_VISION="false"), base)
         assert p.returncode == 0, p.stderr
-        assert (m / "PLE/qwen4_vision.safetensors").is_file()
-        assert f"--vision {m}/PLE/qwen4_vision.safetensors --vision-residency ram" in p.stdout, p.stdout
+        assert (mvo / "PLE/qwen4_mtp_1207_xebit4.safetensors").is_file()
+        assert not (mvo / "PLE/qwen4_vision.safetensors").exists(), "vision must not download when disabled"
+        assert "--no-vision" in p.stdout and "--vision " not in p.stdout
 
         # 4. SHA-256 mismatch fails closed and removes the .part.
         m2 = tmp / "models2"
@@ -202,6 +205,7 @@ def main() -> int:
         assert "STUB EXEC" not in p.stdout
         assert (m4 / "Qwen4-35B-A3B-exl3-3.65/model.safetensors").is_file()
         assert (m4 / "PLE/qwen4_mtp_1207_xebit4.safetensors").is_file()
+        assert (m4 / "PLE/qwen4_vision.safetensors").is_file()
 
         # 7. XES_DOWNLOAD=false with missing files fails with the file names.
         m5 = tmp / "models5"
@@ -209,6 +213,7 @@ def main() -> int:
         p = run(env_for("models5", fixtures, XES_DOWNLOAD="false"), base)
         assert p.returncode != 0 and "missing or incomplete" in p.stderr, p.stderr
         assert "ngram_lm4_row128.bin" in p.stderr
+        assert "qwen4_vision.safetensors" in p.stderr
 
         httpd.shutdown()
         print("provisioning integration test OK (7 scenarios, no model downloads)")

@@ -44,13 +44,15 @@ def main() -> int:
     expect(ts, "--moe-cache-slots", "auto", "default")
     expect(ts, "--moe-host-gb", "14", "default")
     expect(ts, "--moe-hot-profile", "/data/qwen4-exl3-3.65.xeh1", "default")
-    expect(ts, "--kv-quant", "int8", "default")
-    expect(ts, "--max-seq", "131072", "default")
+    expect(ts, "--kv-quant", "int4", "default")
+    expect(ts, "--max-seq", "262144", "default")
     expect(ts, "--mtp-weights", "/models/PLE/qwen4_mtp_1207_xebit4.safetensors", "default")
-    expect(ts, "--mtp-k", "2", "default")
+    expect(ts, "--mtp-k", "3", "default")
     expect(ts, "--host", "0.0.0.0", "default")
     expect(ts, "--port", "8000", "default")
-    assert "--no-vision" in ts and "--vision" not in ts
+    expect(ts, "--vision", "/models/PLE/qwen4_vision.safetensors", "default vision on")
+    expect(ts, "--vision-residency", "ram", "default vision on")
+    assert "--no-vision" not in ts
     assert "--prefix-cache" in ts
     assert "--no-mtp" not in ts
     assert "--api-key" not in ts
@@ -67,11 +69,20 @@ def main() -> int:
     expect(ts, "--ngram-table", "/models/PLE/ngram_int8_row128.bin", "ple-big")
     expect(ts, "--ngram-residency", "ram", "ple-big")
 
-    # Vision on (explicit BF16 sidecar path).
-    ts = tokens(run({"XES_VISION": "true"}))
-    assert "--no-vision" not in ts
-    expect(ts, "--vision", "/models/PLE/qwen4_vision.safetensors", "vision")
-    expect(ts, "--vision-residency", "ram", "vision")
+    # Vision off (explicit override).
+    ts = tokens(run({"XES_VISION": "false"}))
+    assert "--no-vision" in ts and "--vision" not in ts
+
+    # Long context coerces KV quant to int4 (int8/bf16 cannot fit on 12 GB).
+    ts = tokens(run({"XES_MAX_SEQ": "262144", "XES_KV_QUANT": "int8"}))
+    expect(ts, "--kv-quant", "int4", "coerce int8 -> int4")
+    ts = tokens(run({"XES_MAX_SEQ": "196608", "XES_KV_QUANT": "bf16"}))
+    expect(ts, "--kv-quant", "int4", "coerce bf16 -> int4")
+    ts = tokens(run({"XES_MAX_SEQ": "131072", "XES_KV_QUANT": "int8"}))
+    expect(ts, "--kv-quant", "int8", "no coercion below 196608")
+    ts = tokens(run({"XES_MAX_SEQ": "524288"}))
+    expect(ts, "--max-seq", "524288", "512K option")
+    expect(ts, "--kv-quant", "int4", "512K int4")
 
     # 4.17 (16 GB+ cards).
     ts = tokens(run({"XES_MODEL": "4.17"}))

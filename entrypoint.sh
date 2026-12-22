@@ -29,10 +29,10 @@ DATA_DIR="${XES_DATA_DIR:-/data}"
 MODEL_VER="${XES_MODEL:-3.65}"
 PLE_BIG="${XES_PLE_BIG:-false}"
 MOE_HOST_GB="${XE_MOE_HOST_GB:-14}"
-MAX_SEQ="${XES_MAX_SEQ:-131072}"
-KV_QUANT="${XES_KV_QUANT:-int8}"
-MTP_K="${XES_MTP_K:-2}"
-VISION="${XES_VISION:-false}"
+MAX_SEQ="${XES_MAX_SEQ:-262144}"
+KV_QUANT="${XES_KV_QUANT:-int4}"
+MTP_K="${XES_MTP_K:-3}"
+VISION="${XES_VISION:-true}"
 DOWNLOAD="${XES_DOWNLOAD:-true}"
 DOWNLOAD_ONLY="${XES_DOWNLOAD_ONLY:-false}"
 AUTO_PROFILE="${XES_AUTO:-false}"
@@ -86,6 +86,10 @@ is_int "$MAX_CONC" || die "XES_MAX_CONCURRENT must be a whole number (got '$MAX_
 [ "$MAX_CONC" -ge 1 ] && [ "$MAX_CONC" -le 8 ] || die "XES_MAX_CONCURRENT must be 1..8"
 is_int "$PREFILL_SLICE" || die "XES_PREFILL_SLICE must be a whole number (got '$PREFILL_SLICE')"
 [ "$PREFILL_SLICE" -le 16 ] || die "XES_PREFILL_SLICE must be 0..16"
+if [ "$MAX_SEQ" -ge 196608 ] && [ "$KV_QUANT" != "int4" ]; then
+  warn "XES_MAX_SEQ=${MAX_SEQ} needs KV quant int4 on a 12 GB B580; overriding XES_KV_QUANT=${KV_QUANT} -> int4"
+  KV_QUANT="int4"
+fi
 is_int "$PORT" || die "XES_PORT must be a whole number (got '$PORT')"
 
 # ---------------------------------------------------------------------------
@@ -280,10 +284,6 @@ log "model EXL3 ${MODEL_VER} | PLE ${PLE_LABEL} | ctx ${MAX_SEQ} | kv ${KV_QUANT
 
 mkdir -p "$MODELS_DIR" "$DATA_DIR"
 export HOME="$DATA_DIR"
-
-if [ "$MAX_SEQ" -gt 131072 ] && [ "$KV_QUANT" != "int4" ]; then
-  warn "context ${MAX_SEQ} on a 12 GB card is tested with KV quant int4; int8 may not fit"
-fi
 
 fstype="$(stat -f -c %T "$MODELS_DIR" 2>/dev/null || echo unknown)"
 case "$fstype" in
