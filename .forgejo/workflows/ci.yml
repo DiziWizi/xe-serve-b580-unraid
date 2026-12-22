@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Bash syntax
+        run: bash -n entrypoint.sh
+
+      - name: ShellCheck (when installed)
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning entrypoint.sh
+          else
+            echo "shellcheck not available on this runner; skipped"
+          fi
+
+      - name: Template, manifest and Dockerfile checks
+        run: python3 tools/check_static.py
+
+      - name: Entrypoint argv tests
+        run: python3 tools/test_entrypoint.py
+
+      - name: Verify pinned HF manifest against upstream
+        run: python3 tools/verify_manifest.py
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build image (amd64)
+        run: docker buildx build --load --provenance=false --sbom=false --platform linux/amd64 -t xe-serve-b580-unraid:ci .
+
+      - name: Smoke - engine binary and kernel pack
+        run: |
+          set -euo pipefail
+          docker run --rm xe-serve-b580-unraid:ci --version
+          kernels="$(docker run --rm --entrypoint sh xe-serve-b580-unraid:ci -c 'find /opt/xe-serve/kernels -maxdepth 1 -type f | wc -l')"
+          echo "kernel pack files: ${kernels}"
+          [ "${kernels}" -ge 100 ]
+
+      - name: Smoke - entrypoint dry run (default B580 recipe)
+        run: |
+          set -euo pipefail
+          out="$(docker run --rm -e XES_DRY_RUN=1 xe-serve-b580-unraid:ci)"
+          echo "$out"
+          echo "$out" | grep -q -- '--model /models/Qwen4-35B-A3B-exl3-3.65'
+          echo "$out" | grep -q -- '--ngram-table /models/PLE/ngram_lm4_row128.bin'
+          echo "$out" | grep -q -- '--ngram-residency nvme'
+          echo "$out" | grep -q -- '--moe-host-gb 14'
+          echo "$out" | grep -q -- '--kv-quant int8'
+          echo "$out" | grep -q -- '--max-seq 131072'
+          echo "$out" | grep -q -- '--mtp-k 2'
+
+      - name: Smoke - entrypoint dry run (3.17 + INT8 PLE)
+        run: |
+          set -euo pipefail
+          out="$(docker run --rm -e XES_DRY_RUN=1 -e XES_MODEL=3.17 -e XES_PLE_BIG=true xe-serve-b580-unraid:ci)"
+          echo "$out"
+          echo "$out" | grep -q -- 'exl3-3.17'
+          echo "$out" | grep -q -- '--ngram-residency ram'
+          echo "$out" | grep -q -- 'ngram_int8_row128.bin'

@@ -1,0 +1,30 @@
+name: Upstream watch
+
+# Daily: when SergiioB/xe-serve publishes a newer release, bump
+# UPSTREAM_VERSION + UPSTREAM_DIGEST + the Dockerfile FROM pin on a branch and
+# open a PR (CI-gated) so image refreshes are reviewable. Model weights stay
+# compatible across engine versions, so a bump does not re-download them.
+
+on:
+  schedule:
+    - cron: "41 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for a newer xe-serve release
+        env:
+          FORGEJO_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: python3 tools/upstream_watch.py

@@ -1,0 +1,101 @@
+# xe-serve-b580-unraid
+
+Thin Unraid wrapper image + template for running **Qwen4-35B-A3B** on an **Intel Arc B580** with
+[xe-serve](https://github.com/SergiioB/xe-serve) (a native Level-Zero engine for Battlemage).
+
+The upstream image is a binary plus flags: no model downloader, no shell tooling, non-root user. This
+wrapper adds the Unraid ergonomics:
+
+- **First-start provisioning** — downloads the pinned Hugging Face files (EXL3 3.65 or 3.17 decoder,
+  PLE table, MTP sidecar; ~28.7 GB default) into `/models`, resumable and SHA-256 verified
+  (large files) / size-verified (small configs). Re-starts skip everything via `.ok` markers.
+- **Template env → argv** — the Unraid template fields map to the tested Arc B580 recipe
+  (`--moe-host-gb 14`, `--ngram-residency nvme`, INT8 KV, 128K context, MTP depth 2).
+- **Preflight** — checks free space, GPU visibility (`xe-serve --list-devices`), FUSE paths, RAM
+  headroom for pinned experts, 192K+ context vs KV quant; logs `xe-serve doctor`.
+- **Passthrough** — `docker run <image> --version | --list-devices | doctor --json ...` goes straight
+  to the engine.
+
+Base image: `ghcr.io/sergiiob/xe-serve:v0.18.0@sha256:472c2b59…` (pinned, see `UPSTREAM_DIGEST`).
+Model revisions are pinned by commit SHA in `models.manifest.tsv` (generated/verified by
+`tools/gen_manifest.py` / `tools/verify_manifest.py`).
+
+## Image
+
+- GHCR (public, what the template uses): `ghcr.io/diziwizi/xe-serve-b580-unraid:latest`
+- Forgejo registry: `forgejo.dizi.dev/slopware/xe-serve-b580-unraid:latest`
+
+## Install on Unraid
+
+Use the template from [DiziWizi/unraid-templates](https://github.com/DiziWizi/unraid-templates)
+(`templates/xe-serve-b580.xml`) — install via Community Apps, or save the XML to
+`/boot/config/plugins/dockerMan/templates-user/xe-serve-b580.xml` and pick it under
+**Docker → Add Container → Template**.
+
+Requirements: Intel Arc Battlemage GPU on the `xe` kernel driver (Unraid 7.4+ / kernel 6.18+), ReBAR
+enabled, a NVMe pool path for the **Models** field (never `/mnt/user`), ≥18 GiB free RAM for the
+default 14 GiB MoE host tier, and ~29 GB free disk.
+
+## docker run (no template)
+
+```bash
+docker run -d --name xe-serve-b580 --restart unless-stopped \
+  --device=/dev/dri --ulimit memlock=-1:-1 --init \
+  -v /mnt/cache/appdata/xe-serve-b580/models:/models \
+  -v /mnt/cache/appdata/xe-serve-b580/data:/data \
+  -p 8000:8000 \
+  ghcr.io/diziwizi/xe-serve-b580-unraid:latest
+```
+
+The entrypoint downloads the weights on first start (watch `docker logs -f xe-serve-b580`), then
+serves on port 8000 (`/health`, `/v1/chat/completions`, `/v1/messages`).
+
+## Environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `XES_MODEL` | `3.65` | `3.65` or `3.17` — EXL3 checkpoint (group `exl3-<ver>` in the manifest) |
+| `XES_PLE_BIG` | `false` | `false` = LM4 PLE table streamed from NVMe; `true` = INT8 table pinned in RAM |
+| `XE_MOE_HOST_GB` | `14` | GiB of routed experts pinned in host RAM, or `auto` |
+| `XES_MAX_SEQ` | `131072` | Context length (4096..1048576) |
+| `XES_KV_QUANT` | `int8` | `bf16`, `int8` or `int4` KV/state cache |
+| `XES_MTP_K` | `2` | MTP speculative depth (0 disables, 1..7) |
+| `XES_VISION` | `false` | Image/video input (`--vision --vision-residency ram`) |
+| `XES_AUTO` | `false` | Run `xe-serve run` (auto profile) instead of the pinned recipe |
+| `XES_DOWNLOAD` | `true` | `false` = skip downloads, require pre-seeded `/models` |
+| `XES_API_KEY` | (empty) | Optional API bearer key — exported as `XE_API_KEY`, never on argv |
+| `XES_EXTRA_ARGS` | (empty) | Extra flags appended to the engine command line |
+| `XE_HC_G32` | `0` | Gated hyper-connection grouping for MTP (+5% on native B580) |
+| `HF_TOKEN` | (empty) | Optional Hugging Face token for rate limits |
+| `XES_MODELS_DIR` / `XES_DATA_DIR` / `XES_PORT` | `/models` / `/data` / `8000` | Container-side paths/port |
+| `XES_DRY_RUN` | `0` | `1` prints the engine argv (no downloads, no GPU access) and exits |
+
+Expected `/models` layout: `Qwen4-35B-A3B-exl3-3.65/…`, `Qwen4-35B-A3B-exl3-3.17/…`, `PLE/ngram_*_row128.bin`,
+`PLE/qwen4_mtp_1207_xebit4.safetensors` (see `models.manifest.tsv` `dest` column).
+
+## Development & CI
+
+```bash
+bash -n entrypoint.sh
+python3 tools/check_static.py        # template XML, manifest, Dockerfile pin, icon
+python3 tools/test_entrypoint.py     # golden argv matrix via XES_DRY_RUN=1
+python3 tools/verify_manifest.py     # re-check pinned HF files/sizes/sha256
+python3 tools/gen_manifest.py        # regenerate manifest (deliberate bumps only)
+python3 tools/upstream_watch.py --dry-run
+```
+
+Forgejo workflows (`.forgejo/workflows`): `ci.yml` (static checks, manifest verification, image
+build and smoke), `release.yml` (tag → Forgejo release with template/icon/manifest/checksums +
+image push), `upstream-watch.yml` (daily PR when xe-serve releases). The GitHub mirror also has
+`.github/workflows/ghcr.yml` to publish the GHCR image on tag pushes. Repo secrets expected in
+Forgejo: `RELEASE_TOKEN` (also registry login token), `REGISTRY_USERNAME`, optionally `GHCR_TOKEN`
+and `GHCR_USERNAME`.
+
+Note: CI runners have no Intel GPU — the GPU smoke test is manual (see the app doc: `doctor`, `/health`,
+one prompt, and the decode tok/s in the request log). Never claim a GPU step ran in CI.
+
+## License
+
+Apache-2.0 (see `LICENSE`). Includes software from xe-serve (Copyright 2026 SergiioB and
+contributors) — attribution kept in `NOTICE`. Model weights come from their Hugging Face repos
+(Apache-2.0); the template/docs live in `DiziWizi/unraid-templates` (MIT).

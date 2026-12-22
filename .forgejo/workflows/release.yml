@@ -1,0 +1,124 @@
+name: Release
+
+# Tag-driven release: pushing vX.Y.Z publishes a Forgejo release with the
+# template XML, icon, manifest and checksums, and (best effort) pushes the
+# wrapper image to the Forgejo registry and the GHCR mirror. GHCR is also
+# published by the GitHub mirror's .github/workflows/ghcr.yml on tag push.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stage release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp template/xe-serve-b580.xml template/xe-serve-b580-icon.png dist/
+          cp models.manifest.tsv UPSTREAM_VERSION UPSTREAM_DIGEST VERSION dist/
+          cat > dist/release-notes.md <<EOF
+          ## xe-serve-b580-unraid ${GITHUB_REF_NAME}
+
+          Unraid wrapper + template for **xe-serve v$(tr -d 'v\n' < UPSTREAM_VERSION)** (Intel Arc B580).
+
+          - Image: \`ghcr.io/diziwizi/xe-serve-b580-unraid:${GITHUB_REF_NAME}\` and \`:latest\` (Forgejo registry: \`forgejo.dizi.dev/slopware/xe-serve-b580-unraid\`)
+          - Template: \`xe-serve-b580.xml\` (installed by \`DiziWizi/unraid-templates\`; CA consumers use \`:latest\`)
+          - Models: pinned in \`models.manifest.tsv\` (EXL3 3.65/3.17 + PLE + MTP; SHA-256 verified on first start)
+          - Upstream image digest: \`$(cat UPSTREAM_DIGEST)\`
+
+          ### Changes
+          $(git log --pretty=format:'- %s (`%h`)' "$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)..${GITHUB_REF_NAME}" 2>/dev/null || true)
+          EOF
+          (cd dist && sha256sum xe-serve-b580.xml xe-serve-b580-icon.png models.manifest.tsv UPSTREAM_VERSION UPSTREAM_DIGEST VERSION > SHA256SUMS)
+
+      - name: Publish Forgejo release
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FORGEJO_TOKEN:-}" ]; then
+            echo "FATAL: RELEASE_TOKEN is not configured; cannot publish the release" >&2
+            exit 1
+          fi
+          HOST="${GITHUB_SERVER_URL#https://}"; HOST="${HOST#http://}"; HOST="${HOST%%/*}"
+          python3 tools/publish_release.py \
+            --server "${GITHUB_SERVER_URL}" \
+            --repository "${GITHUB_REPOSITORY}" \
+            --tag "${GITHUB_REF_NAME}" \
+            --title "xe-serve-b580-unraid ${GITHUB_REF_NAME}" \
+            --notes-file dist/release-notes.md \
+            --asset dist/xe-serve-b580.xml \
+            --asset dist/xe-serve-b580-icon.png \
+            --asset dist/models.manifest.tsv \
+            --asset dist/UPSTREAM_VERSION \
+            --asset dist/UPSTREAM_DIGEST \
+            --asset dist/VERSION \
+            --asset dist/SHA256SUMS
+
+  image:
+    # Best effort: GHCR is also published by the GitHub mirror workflow, and a
+    # missing registry secret must not hide the release job above.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and push image (Forgejo registry, optional GHCR)
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REGISTRY_TOKEN:-}" ]; then
+            echo "FATAL: RELEASE_TOKEN is not configured; cannot push to the Forgejo registry" >&2
+            exit 1
+          fi
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          HOST="${GITHUB_SERVER_URL#https://}"; HOST="${HOST#http://}"; HOST="${HOST%%/*}"
+          OWNER="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMG="${HOST}/${OWNER}/xe-serve-b580-unraid"
+          echo "docker: $(command -v docker || echo missing)"
+          docker version || true
+          docker buildx version || true
+          printf '%s' "${REGISTRY_TOKEN}" | docker login "${HOST}" -u "${REGISTRY_USERNAME}" --password-stdin
+          docker buildx build --platform linux/amd64 --provenance=mode=max --sbom=true \
+            --build-arg XES_WRAPPER_VERSION="${VERSION}" \
+            -t "${IMG}:${TAG}" -t "${IMG}:latest" --push .
+          if [ -n "${GHCR_TOKEN:-}" ]; then
+            printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USERNAME}" --password-stdin
+            docker buildx build --platform linux/amd64 --provenance=mode=max --sbom=true \
+              --build-arg XES_WRAPPER_VERSION="${VERSION}" \
+              -t "ghcr.io/diziwizi/xe-serve-b580-unraid:${TAG}" \
+              -t "ghcr.io/diziwizi/xe-serve-b580-unraid:latest" --push .
+          else
+            echo "GHCR_TOKEN secret not set; GHCR mirror skipped here (GitHub Actions ghcr.yml publishes it on tag push)."
+          fi

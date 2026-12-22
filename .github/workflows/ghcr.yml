@@ -1,0 +1,46 @@
+name: Publish image to GHCR
+
+# GitHub mirror of the Forgejo CI: builds the wrapper image on tag pushes and
+# publishes ghcr.io/diziwizi/xe-serve-b580-unraid (:latest + :vX.Y.Z) using the
+# workflow's own GITHUB_TOKEN (packages: write), so no PAT is required.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ghcr-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ghcr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Login to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push image
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-v0.0.0-dev}"
+          VERSION="${TAG#v}"
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/xe-serve-b580-unraid"
+          docker buildx build --platform linux/amd64 --provenance=mode=max --sbom=true \
+            --build-arg XES_WRAPPER_VERSION="${VERSION}" \
+            -t "${IMG}:${TAG}" -t "${IMG}:latest" --push .
+          echo "pushed ${IMG}:${TAG} and :latest"
