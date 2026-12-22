@@ -142,6 +142,7 @@ fi
 # Helpers
 # ---------------------------------------------------------------------------
 file_size() { stat -c %s "$1" 2>/dev/null || echo 0; }
+fmt_size() { if [ "$1" -ge 1048576 ]; then echo "$(( $1 / 1048576 )) MiB"; else echo "$1 B"; fi; }
 
 sha256_matches() { # file expected-sha256
   local got
@@ -197,7 +198,7 @@ download_file() { # url dest bytes sha256 label
 
   size="$(file_size "$part")"
   if [ "$size" -ne "$bytes" ]; then
-    log "downloading ${label}: $(( size / 1048576 )) / $(( bytes / 1048576 )) MiB"
+    log "downloading ${label}: $(fmt_size "$size") / $(fmt_size "$bytes")"
     local -a hdr=()
     if [ -n "${HF_TOKEN:-}" ]; then
       hdr=(-H "Authorization: Bearer ${HF_TOKEN}")
@@ -206,11 +207,11 @@ download_file() { # url dest bytes sha256 label
     CURL_PID=$!
     local last_log=0 now
     while kill -0 "$CURL_PID" 2>/dev/null; do
-      sleep 10
+      sleep 1
       now="$(date +%s)"
       if [ $(( now - last_log )) -ge 30 ]; then
         size="$(file_size "$part")"
-        log "  ${label}: $(( size / 1048576 )) / $(( bytes / 1048576 )) MiB"
+        log "  ${label}: $(fmt_size "$size") / $(fmt_size "$bytes")"
         last_log="$now"
       fi
     done
@@ -258,6 +259,12 @@ export HOME="$DATA_DIR"
 if [ "$MAX_SEQ" -gt 131072 ] && [ "$KV_QUANT" != "int4" ]; then
   warn "context ${MAX_SEQ} on a 12 GB card is tested with KV quant int4; int8 may not fit"
 fi
+
+fstype="$(stat -f -c %T "$MODELS_DIR" 2>/dev/null || echo unknown)"
+case "$fstype" in
+  *fuse*) warn "models path is on '${fstype}' (shfs/FUSE): O_DIRECT table reads and mmap are slow or unsupported. Use a direct pool path like /mnt/cache/appdata/xe-serve-b580/models, not /mnt/user/..." ;;
+esac
+
 
 # ---- model provisioning ----------------------------------------------------
 if [ "$DOWNLOAD" = true ]; then
@@ -312,11 +319,6 @@ else
 fi
 
 # ---- environment checks ----------------------------------------------------
-fstype="$(stat -f -c %T "$MODELS_DIR" 2>/dev/null || echo unknown)"
-case "$fstype" in
-  *fuse*) warn "models path is on '${fstype}' (shfs/FUSE): O_DIRECT table reads and mmap are slow or unsupported. Use a direct pool path like /mnt/cache/appdata/xe-serve-b580/models, not /mnt/user/..." ;;
-esac
-
 mem_avail_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
 if ! [[ "$MOE_HOST_GB" =~ ^[0-9]+$ ]] && [ "$MOE_HOST_GB" != "auto" ]; then MOE_HOST_GB="auto"; fi
 if [[ "$MOE_HOST_GB" =~ ^[0-9]+$ ]] && [ "$mem_avail_kb" -gt 0 ]; then
