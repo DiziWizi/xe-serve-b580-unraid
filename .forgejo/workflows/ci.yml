@@ -69,15 +69,23 @@ jobs:
           echo "$out" | grep -q -- '--ngram-table /models/PLE/ngram_lm4_row128.bin'
           echo "$out" | grep -q -- '--ngram-residency nvme'
           echo "$out" | grep -q -- '--moe-host-gb 14'
-          echo "$out" | grep -q -- '--kv-quant int8'
-          echo "$out" | grep -q -- '--max-seq 131072'
-          echo "$out" | grep -q -- '--mtp-k 2'
+          echo "$out" | grep -q -- '--kv-quant int4'
+          echo "$out" | grep -q -- '--max-seq 262144'
+          echo "$out" | grep -q -- '--mtp-k 3'
+          echo "$out" | grep -q -- '--vision /models/PLE/qwen4_vision.safetensors'
+          echo "$out" | grep -q -- '--vision-residency ram'
+          ! echo "$out" | grep -q -- '--no-vision'
 
       - name: Smoke - entrypoint dry run (3.17 + INT8 PLE)
         run: |
           set -euo pipefail
-          out="$(docker run --rm -e XES_DRY_RUN=1 -e XES_MODEL=3.17 -e XES_PLE_BIG=true xe-serve-b580-unraid:ci)"
+          out="$(docker run --rm -e XES_DRY_RUN=1 -e XES_MODEL=3.17 -e XES_PLE_BIG=true -e XES_VISION=false -e XES_MAX_SEQ=131072 -e XES_KV_QUANT=int8 xe-serve-b580-unraid:ci)"
           echo "$out"
           echo "$out" | grep -q -- 'exl3-3.17'
           echo "$out" | grep -q -- '--ngram-residency ram'
           echo "$out" | grep -q -- 'ngram_int8_row128.bin'
+          echo "$out" | grep -q -- '--no-vision'
+          echo "$out" | grep -q -- '--kv-quant int8'
+          out3="$(docker run --rm -e XES_DRY_RUN=1 -e XES_MAX_SEQ=524288 -e XES_KV_QUANT=int8 xe-serve-b580-unraid:ci 2>/dev/null)"
+          echo "$out3" | grep -q -- '--max-seq 524288'
+          echo "$out3" | grep -q -- '--kv-quant int4'
