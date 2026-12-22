@@ -19,7 +19,11 @@ ENV HOME=/data \
     XES_MTP_K=2 \
     XES_VISION=false \
     XES_DOWNLOAD=true \
+    XES_DOWNLOAD_ONLY=false \
     XES_AUTO=false \
+    XES_MAX_CONCURRENT=1 \
+    XES_PREFILL_SLICE=0 \
+    XES_PREFIX_NVME=false \
     XE_HC_G32=0
 
 COPY entrypoint.sh /opt/xe-serve-unraid/entrypoint.sh

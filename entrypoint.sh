@@ -34,10 +34,15 @@ KV_QUANT="${XES_KV_QUANT:-int8}"
 MTP_K="${XES_MTP_K:-2}"
 VISION="${XES_VISION:-false}"
 DOWNLOAD="${XES_DOWNLOAD:-true}"
+DOWNLOAD_ONLY="${XES_DOWNLOAD_ONLY:-false}"
 AUTO_PROFILE="${XES_AUTO:-false}"
+MAX_CONC="${XES_MAX_CONCURRENT:-1}"
+PREFILL_SLICE="${XES_PREFILL_SLICE:-0}"
+PREFIX_NVME="${XES_PREFIX_NVME:-false}"
 API_KEY="${XES_API_KEY:-}"
 EXTRA_ARGS="${XES_EXTRA_ARGS:-}"
 HF_TOKEN="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
+HF_BASE="${XES_HF_BASE:-https://huggingface.co}"
 
 norm_bool() {
   case "${1,,}" in
@@ -54,14 +59,17 @@ is_int() { [[ "$1" =~ ^[0-9]+$ ]]; }
 case "$MODEL_VER" in
   3.65|exl3-3.65) MODEL_VER="3.65" ;;
   3.17|exl3-3.17) MODEL_VER="3.17" ;;
-  *) die "XES_MODEL must be 3.65 or 3.17 (got '$MODEL_VER')" ;;
+  4.17|exl3-4.17) MODEL_VER="4.17" ;;
+  *) die "XES_MODEL must be 3.65, 3.17 or 4.17 (got '$MODEL_VER')" ;;
 esac
 
 PLE_BIG="$(norm_bool "$PLE_BIG")"
 VISION="$(norm_bool "$VISION")"
 DOWNLOAD="$(norm_bool "$DOWNLOAD")"
+DOWNLOAD_ONLY="$(norm_bool "$DOWNLOAD_ONLY")"
 AUTO_PROFILE="$(norm_bool "$AUTO_PROFILE")"
-for pair in "XES_PLE_BIG:$PLE_BIG" "XES_VISION:$VISION" "XES_DOWNLOAD:$DOWNLOAD" "XES_AUTO:$AUTO_PROFILE"; do
+PREFIX_NVME="$(norm_bool "$PREFIX_NVME")"
+for pair in "XES_PLE_BIG:$PLE_BIG" "XES_VISION:$VISION" "XES_DOWNLOAD:$DOWNLOAD" "XES_DOWNLOAD_ONLY:$DOWNLOAD_ONLY" "XES_AUTO:$AUTO_PROFILE" "XES_PREFIX_NVME:$PREFIX_NVME"; do
   case "${pair#*:}" in true|false) ;; *) die "${pair%%:*} must be true or false (got '${pair#*:}')" ;; esac
 done
 
@@ -74,6 +82,10 @@ is_int "$MAX_SEQ" || die "XES_MAX_SEQ must be a whole number (got '$MAX_SEQ')"
 case "$KV_QUANT" in bf16|int8|int4) ;; *) die "XES_KV_QUANT must be bf16, int8 or int4 (got '$KV_QUANT')" ;; esac
 is_int "$MTP_K" || die "XES_MTP_K must be a whole number (got '$MTP_K')"
 [ "$MTP_K" -le 7 ] || die "XES_MTP_K must be 0..7"
+is_int "$MAX_CONC" || die "XES_MAX_CONCURRENT must be a whole number (got '$MAX_CONC')"
+[ "$MAX_CONC" -ge 1 ] && [ "$MAX_CONC" -le 8 ] || die "XES_MAX_CONCURRENT must be 1..8"
+is_int "$PREFILL_SLICE" || die "XES_PREFILL_SLICE must be a whole number (got '$PREFILL_SLICE')"
+[ "$PREFILL_SLICE" -le 16 ] || die "XES_PREFILL_SLICE must be 0..16"
 is_int "$PORT" || die "XES_PORT must be a whole number (got '$PORT')"
 
 # ---------------------------------------------------------------------------
@@ -93,6 +105,7 @@ else
   PLE_LABEL="LM4 + NVMe"
 fi
 MTP_WEIGHTS="${MODELS_DIR}/PLE/qwen4_mtp_1207_xebit4.safetensors"
+VISION_PATH="${MODELS_DIR}/PLE/qwen4_vision.safetensors"
 HOT_PROFILE="${DATA_DIR}/qwen4-exl3-${MODEL_VER}.xeh1"
 
 # ---------------------------------------------------------------------------
@@ -122,9 +135,18 @@ else
   ARGS+=(--no-mtp)
 fi
 if [ "$VISION" = true ]; then
-  ARGS+=(--vision --vision-residency ram)
+  ARGS+=(--vision "$VISION_PATH" --vision-residency ram)
 else
   ARGS+=(--no-vision)
+fi
+if [ "$MAX_CONC" -gt 1 ]; then
+  ARGS+=(--max-concurrent "$MAX_CONC")
+fi
+if [ "$PREFILL_SLICE" -gt 0 ]; then
+  ARGS+=(--prefill-layer-slice "$PREFILL_SLICE")
+fi
+if [ "$PREFIX_NVME" = true ]; then
+  ARGS+=(--prefix-cache-nvme-dir "$DATA_DIR/prefix")
 fi
 if [ -n "$EXTRA_ARGS" ]; then
   read -r -a EXTRA_ARR <<<"$EXTRA_ARGS"
@@ -244,6 +266,9 @@ selected_group() { # group
   for g in "$MODEL_GROUP" "$PLE_GROUP" "mtp"; do
     [ "$1" = "$g" ] && return 0
   done
+  if [ "$VISION" = true ] && [ "$1" = "vision" ]; then
+    return 0
+  fi
   return 1
 }
 
@@ -299,7 +324,7 @@ if [ "$DOWNLOAD" = true ]; then
     [ "$grp" = "group" ] && continue
     selected_group "$grp" || continue
     [ "$sha" = "-" ] && sha=""
-    url="https://huggingface.co/${repo}/resolve/${rev}/${path}?download=true"
+    url="${HF_BASE%/}/${repo}/resolve/${rev}/${path}?download=true"
     download_file "$url" "${MODELS_DIR}/${dest}" "$bytes" "$sha" "$dest"
   done <"$MANIFEST"
 else
@@ -316,6 +341,11 @@ else
   if [ -n "$missing_list" ]; then
     die "XES_DOWNLOAD=false but these files are missing or incomplete under ${MODELS_DIR}:${missing_list}"
   fi
+fi
+
+if [ "$DOWNLOAD_ONLY" = true ]; then
+  log "XES_DOWNLOAD_ONLY=true: selected weights are present under ${MODELS_DIR}; exiting without starting the server"
+  exit 0
 fi
 
 # ---- environment checks ----------------------------------------------------

@@ -11,6 +11,13 @@ wrapper adds the Unraid ergonomics:
   (large files) / size-verified (small configs). Re-starts skip everything via `.ok` markers.
 - **Template env → argv** — the Unraid template fields map to the tested Arc B580 recipe
   (`--moe-host-gb 14`, `--ngram-residency nvme`, INT8 KV, 128K context, MTP depth 2).
+- **Vision sidecar** — `XES_VISION=true` downloads the BF16 Qwen4 ViT sidecar
+  (`qwen4_vision.safetensors`, 852 MiB from `SergiioB/Qwen4-35B-A3B-XeBit4.3`) and passes
+  `--vision <path> --vision-residency ram`; the EXL3 checkpoint's embedded F16 vision is refused by
+  the engine, so the sidecar is required.
+- **EXL3 4.17 option** — `XES_MODEL=4.17` for 16 GB+ Battlemage cards (Pro B50/B60/B65/B70).
+- **Pre-seed / verify only** — `XES_DOWNLOAD_ONLY=true` provisions and checks the selected files,
+  then exits 0 without starting the engine.
 - **Preflight** — checks free space, GPU visibility (`xe-serve --list-devices`), FUSE paths, RAM
   headroom for pinned experts, 192K+ context vs KV quant; logs `xe-serve doctor`.
 - **Passthrough** — `docker run <image> --version | --list-devices | doctor --json ...` goes straight
@@ -54,15 +61,20 @@ serves on port 8000 (`/health`, `/v1/chat/completions`, `/v1/messages`).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `XES_MODEL` | `3.65` | `3.65` or `3.17` — EXL3 checkpoint (group `exl3-<ver>` in the manifest) |
+| `XES_MODEL` | `3.65` | `3.65`, `3.17` or `4.17` — EXL3 checkpoint (group `exl3-<ver>` in the manifest); 4.17 needs a 16 GB+ card |
 | `XES_PLE_BIG` | `false` | `false` = LM4 PLE table streamed from NVMe; `true` = INT8 table pinned in RAM |
 | `XE_MOE_HOST_GB` | `14` | GiB of routed experts pinned in host RAM, or `auto` |
 | `XES_MAX_SEQ` | `131072` | Context length (4096..1048576) |
 | `XES_KV_QUANT` | `int8` | `bf16`, `int8` or `int4` KV/state cache |
 | `XES_MTP_K` | `2` | MTP speculative depth (0 disables, 1..7) |
-| `XES_VISION` | `false` | Image/video input (`--vision --vision-residency ram`) |
+| `XES_VISION` | `false` | Image/video input; downloads the 852 MiB BF16 sidecar and passes `--vision <path> --vision-residency ram` |
+| `XES_MAX_CONCURRENT` | `1` | Concurrent request slots (1..8); values > 1 add `--max-concurrent N` |
+| `XES_PREFILL_SLICE` | `0` | 0 = engine default; > 0 adds `--prefill-layer-slice N` |
+| `XES_PREFIX_NVME` | `false` | `true` adds `--prefix-cache-nvme-dir /data/prefix` (persistent prefix cache) |
 | `XES_AUTO` | `false` | Run `xe-serve run` (auto profile) instead of the pinned recipe |
 | `XES_DOWNLOAD` | `true` | `false` = skip downloads, require pre-seeded `/models` |
+| `XES_DOWNLOAD_ONLY` | `false` | `true` = provision + verify the selected files, then exit 0 without starting the engine |
+| `XES_HF_BASE` | `https://huggingface.co` | Hugging Face endpoint override (mirrors, tests) |
 | `XES_API_KEY` | (empty) | Optional API bearer key — exported as `XE_API_KEY`, never on argv |
 | `XES_EXTRA_ARGS` | (empty) | Extra flags appended to the engine command line |
 | `XE_HC_G32` | `0` | Gated hyper-connection grouping for MTP (+5% on native B580) |
@@ -70,8 +82,9 @@ serves on port 8000 (`/health`, `/v1/chat/completions`, `/v1/messages`).
 | `XES_MODELS_DIR` / `XES_DATA_DIR` / `XES_PORT` | `/models` / `/data` / `8000` | Container-side paths/port |
 | `XES_DRY_RUN` | `0` | `1` prints the engine argv (no downloads, no GPU access) and exits |
 
-Expected `/models` layout: `Qwen4-35B-A3B-exl3-3.65/…`, `Qwen4-35B-A3B-exl3-3.17/…`, `PLE/ngram_*_row128.bin`,
-`PLE/qwen4_mtp_1207_xebit4.safetensors` (see `models.manifest.tsv` `dest` column).
+Expected `/models` layout: `Qwen4-35B-A3B-exl3-{3.65,3.17,4.17}/…`, `PLE/ngram_*_row128.bin`,
+`PLE/qwen4_mtp_1207_xebit4.safetensors`, and (only when Vision is on) `PLE/qwen4_vision.safetensors`
+(see `models.manifest.tsv` `dest` column). Default download: EXL3 3.65 + LM4 PLE + MTP = 28.70 GB.
 
 ## Development & CI
 
@@ -79,6 +92,7 @@ Expected `/models` layout: `Qwen4-35B-A3B-exl3-3.65/…`, `Qwen4-35B-A3B-exl3-3.
 bash -n entrypoint.sh
 python3 tools/check_static.py        # template XML, manifest, Dockerfile pin, icon
 python3 tools/test_entrypoint.py     # golden argv matrix via XES_DRY_RUN=1
+python3 tools/test_provisioning.py   # local-fixture download/resume/verify/download-only tests (no weights)
 python3 tools/verify_manifest.py     # re-check pinned HF files/sizes/sha256
 python3 tools/gen_manifest.py        # regenerate manifest (deliberate bumps only)
 python3 tools/upstream_watch.py --dry-run

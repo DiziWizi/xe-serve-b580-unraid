@@ -34,6 +34,9 @@ jobs:
       - name: Entrypoint argv tests
         run: python3 tools/test_entrypoint.py
 
+      - name: Provisioning integration test (local fixtures, no model downloads)
+        run: python3 tools/test_provisioning.py
+
       - name: Verify pinned HF manifest against upstream
         run: python3 tools/verify_manifest.py
 

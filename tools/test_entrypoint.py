@@ -67,10 +67,25 @@ def main() -> int:
     expect(ts, "--ngram-table", "/models/PLE/ngram_int8_row128.bin", "ple-big")
     expect(ts, "--ngram-residency", "ram", "ple-big")
 
-    # Vision on.
+    # Vision on (explicit BF16 sidecar path).
     ts = tokens(run({"XES_VISION": "true"}))
-    assert "--vision" in ts and "--no-vision" not in ts
+    assert "--no-vision" not in ts
+    expect(ts, "--vision", "/models/PLE/qwen4_vision.safetensors", "vision")
     expect(ts, "--vision-residency", "ram", "vision")
+
+    # 4.17 (16 GB+ cards).
+    ts = tokens(run({"XES_MODEL": "4.17"}))
+    expect(ts, "--model", "/models/Qwen4-35B-A3B-exl3-4.17", "4.17")
+    expect(ts, "--moe-hot-profile", "/data/qwen4-exl3-4.17.xeh1", "4.17")
+
+    # New advanced knobs are omitted at their defaults, present when set.
+    ts = tokens(run())
+    for absent in ("--max-concurrent", "--prefill-layer-slice", "--prefix-cache-nvme-dir"):
+        assert absent not in ts, absent
+    ts = tokens(run({"XES_MAX_CONCURRENT": "2", "XES_PREFILL_SLICE": "2", "XES_PREFIX_NVME": "true"}))
+    expect(ts, "--max-concurrent", "2", "max-conc")
+    expect(ts, "--prefill-layer-slice", "2", "slice")
+    expect(ts, "--prefix-cache-nvme-dir", "/data/prefix", "prefix-nvme")
 
     # MTP off.
     ts = tokens(run({"XES_MTP_K": "0"}))
@@ -94,7 +109,8 @@ def main() -> int:
 
     # Invalid values fail closed.
     for bad in ({"XES_MODEL": "9"}, {"XES_KV_QUANT": "fp8"}, {"XES_MAX_SEQ": "12"},
-                {"XE_MOE_HOST_GB": "lots"}, {"XES_PLE_BIG": "maybe"}, {"XES_MTP_K": "9"}):
+                {"XE_MOE_HOST_GB": "lots"}, {"XES_PLE_BIG": "maybe"}, {"XES_MTP_K": "9"},
+                {"XES_MAX_CONCURRENT": "0"}, {"XES_MAX_CONCURRENT": "nine"}, {"XES_PREFILL_SLICE": "17"}):
         p = run(bad)
         assert p.returncode != 0, f"expected failure for {bad}"
 

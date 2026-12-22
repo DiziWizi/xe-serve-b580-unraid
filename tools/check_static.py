@@ -108,7 +108,7 @@ def check_manifest() -> list[str]:
             errs.append(f"manifest line {i}: bundled ngram_embedding must be excluded")
         if p[4].startswith("/") or ".." in p[4].split("/"):
             errs.append(f"manifest line {i}: unsafe dest path")
-    for g in ("exl3-3.65", "exl3-3.17", "ple-lm4", "ple-int8", "mtp"):
+    for g in ("exl3-3.65", "exl3-3.17", "exl3-4.17", "ple-lm4", "ple-int8", "mtp", "vision"):
         if g not in groups:
             errs.append(f"manifest missing group {g}")
     return errs

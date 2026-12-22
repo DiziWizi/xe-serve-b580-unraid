@@ -39,6 +39,14 @@ GROUPS: list[dict] = [
         "exclude": {"ngram_embedding.safetensors", ".gitattributes"},
     },
     {
+        "group": "exl3-4.17",
+        "repo": "turboderp/Qwen4-35B-A3B-exl3",
+        "revision": "daa9b5fc34816312ed38e4e3602c59fc47a597d7",  # 4.17bpw_h5_ng8
+        "revision_label": "4.17bpw_h5_ng8",
+        "dest_dir": "Qwen4-35B-A3B-exl3-4.17",
+        "exclude": {"ngram_embedding.safetensors", ".gitattributes"},
+    },
+    {
         "group": "ple-lm4",
         "repo": "SergiioB/Qwen4-35B-A3B-PLE",
         "revision": "7bccf9854a0c670cd7e57d70567c0c19d7538c52",  # main
@@ -58,6 +66,15 @@ GROUPS: list[dict] = [
         "revision": "7bccf9854a0c670cd7e57d70567c0c19d7538c52",  # main
         "revision_label": "main",
         "files": {"qwen4_mtp_1207_xebit4.safetensors": "PLE/qwen4_mtp_1207_xebit4.safetensors"},
+    },
+    {
+        # BF16 Qwen4 ViT sidecar (851.8 MiB). EXL3 repos embed F16 vision, which
+        # xe-serve auto-disables; --vision needs this BF16 file.
+        "group": "vision",
+        "repo": "SergiioB/Qwen4-35B-A3B-XeBit4.3",
+        "revision": "fd9c13e7ea2dc71dc35f168ac088e2ede25e82c9",  # main
+        "revision_label": "main",
+        "files": {"qwen4_vision.safetensors": "PLE/qwen4_vision.safetensors"},
     },
 ]
 
