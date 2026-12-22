@@ -39,6 +39,14 @@ AUTO_PROFILE="${XES_AUTO:-false}"
 MAX_CONC="${XES_MAX_CONCURRENT:-1}"
 PREFILL_SLICE="${XES_PREFILL_SLICE:-0}"
 PREFIX_NVME="${XES_PREFIX_NVME:-false}"
+SERVED_NAME="${XES_SERVED_MODEL_NAME:-qwen4}"
+REASONING_EFFORT="${XES_REASONING_EFFORT:-default}"
+THINKING_BUDGET="${XES_THINKING_BUDGET:-unset}"
+PREFIX_CACHE_MB="${XES_PREFIX_CACHE_MB:-auto}"
+PREFIX_SYSTEM_MAP="${XES_PREFIX_SYSTEM_MAP:-0}"
+PREFIX_NVME_GB="${XES_PREFIX_NVME_GB:-32}"
+NGRAM_CACHE_MB="${XES_NGRAM_CACHE_MB:-256}"
+LOG_REQUESTS="${XES_LOG_REQUESTS:-false}"
 API_KEY="${XES_API_KEY:-}"
 EXTRA_ARGS="${XES_EXTRA_ARGS:-}"
 HF_TOKEN="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
@@ -69,7 +77,8 @@ DOWNLOAD="$(norm_bool "$DOWNLOAD")"
 DOWNLOAD_ONLY="$(norm_bool "$DOWNLOAD_ONLY")"
 AUTO_PROFILE="$(norm_bool "$AUTO_PROFILE")"
 PREFIX_NVME="$(norm_bool "$PREFIX_NVME")"
-for pair in "XES_PLE_BIG:$PLE_BIG" "XES_VISION:$VISION" "XES_DOWNLOAD:$DOWNLOAD" "XES_DOWNLOAD_ONLY:$DOWNLOAD_ONLY" "XES_AUTO:$AUTO_PROFILE" "XES_PREFIX_NVME:$PREFIX_NVME"; do
+LOG_REQUESTS="$(norm_bool "$LOG_REQUESTS")"
+for pair in "XES_PLE_BIG:$PLE_BIG" "XES_VISION:$VISION" "XES_DOWNLOAD:$DOWNLOAD" "XES_DOWNLOAD_ONLY:$DOWNLOAD_ONLY" "XES_AUTO:$AUTO_PROFILE" "XES_PREFIX_NVME:$PREFIX_NVME" "XES_LOG_REQUESTS:$LOG_REQUESTS"; do
   case "${pair#*:}" in true|false) ;; *) die "${pair%%:*} must be true or false (got '${pair#*:}')" ;; esac
 done
 
@@ -89,6 +98,29 @@ is_int "$PREFILL_SLICE" || die "XES_PREFILL_SLICE must be a whole number (got '$
 if [ "$MAX_SEQ" -ge 196608 ] && [ "$KV_QUANT" != "int4" ]; then
   warn "XES_MAX_SEQ=${MAX_SEQ} needs KV quant int4 on a 12 GB B580; overriding XES_KV_QUANT=${KV_QUANT} -> int4"
   KV_QUANT="int4"
+fi
+if [ -z "$SERVED_NAME" ] || [[ "$SERVED_NAME" =~ [[:space:]] ]]; then
+  die "XES_SERVED_MODEL_NAME must be non-empty and contain no whitespace (got '$SERVED_NAME')"
+fi
+case "$REASONING_EFFORT" in
+  default|low|medium|high|xhigh|off) ;;
+  *) die "XES_REASONING_EFFORT must be default, low, medium, high, xhigh or off (got '$REASONING_EFFORT')" ;;
+esac
+if [ "$THINKING_BUDGET" != "unset" ]; then
+  is_int "$THINKING_BUDGET" || die "XES_THINKING_BUDGET must be 'unset' or a whole number (got '$THINKING_BUDGET')"
+fi
+if [ "$PREFIX_CACHE_MB" != "auto" ]; then
+  is_int "$PREFIX_CACHE_MB" || die "XES_PREFIX_CACHE_MB must be 'auto' or a whole number (got '$PREFIX_CACHE_MB')"
+  [ "$PREFIX_CACHE_MB" -le 262144 ] || die "XES_PREFIX_CACHE_MB must be 0..262144"
+fi
+is_int "$PREFIX_SYSTEM_MAP" || die "XES_PREFIX_SYSTEM_MAP must be a whole number (got '$PREFIX_SYSTEM_MAP')"
+[ "$PREFIX_SYSTEM_MAP" -le 256 ] || die "XES_PREFIX_SYSTEM_MAP must be 0..256"
+is_int "$PREFIX_NVME_GB" || die "XES_PREFIX_NVME_GB must be a whole number (got '$PREFIX_NVME_GB')"
+{ [ "$PREFIX_NVME_GB" -ge 1 ] && [ "$PREFIX_NVME_GB" -le 4096 ]; } || die "XES_PREFIX_NVME_GB must be 1..4096"
+is_int "$NGRAM_CACHE_MB" || die "XES_NGRAM_CACHE_MB must be a whole number (got '$NGRAM_CACHE_MB')"
+{ [ "$NGRAM_CACHE_MB" -ge 16 ] && [ "$NGRAM_CACHE_MB" -le 16384 ]; } || die "XES_NGRAM_CACHE_MB must be 16..16384"
+if [ "$LOG_REQUESTS" = true ] && [ "$MAX_CONC" -lt 2 ]; then
+  die "XES_LOG_REQUESTS=true requires XES_MAX_CONCURRENT >= 2 (upstream --log-requests needs serve mode with at least 2 slots)"
 fi
 is_int "$PORT" || die "XES_PORT must be a whole number (got '$PORT')"
 
@@ -124,12 +156,14 @@ ARGS=(
   --model "$MODEL_DIR"
   --ngram-table "$PLE_TABLE"
   --ngram-residency "$PLE_RESIDENCY"
+  --ngram-cache-mb "$NGRAM_CACHE_MB"
   --moe-cache-slots auto
   --moe-host-gb "$MOE_HOST_GB"
   --moe-hot-profile "$HOT_PROFILE"
   --kv-quant "$KV_QUANT"
   --max-seq "$MAX_SEQ"
   --prefix-cache
+  --served-model-name "$SERVED_NAME"
   --host 0.0.0.0
   --port "$PORT"
 )
@@ -150,7 +184,26 @@ if [ "$PREFILL_SLICE" -gt 0 ]; then
   ARGS+=(--prefill-layer-slice "$PREFILL_SLICE")
 fi
 if [ "$PREFIX_NVME" = true ]; then
-  ARGS+=(--prefix-cache-nvme-dir "$DATA_DIR/prefix")
+  ARGS+=(--prefix-cache-nvme-dir "$DATA_DIR/prefix" --prefix-cache-nvme-gb "$PREFIX_NVME_GB")
+fi
+if [ "$REASONING_EFFORT" != default ]; then
+  if [ "$REASONING_EFFORT" = off ]; then
+    ARGS+=(--no-think)
+  else
+    ARGS+=(--reasoning-effort "$REASONING_EFFORT")
+  fi
+fi
+if [ "$THINKING_BUDGET" != unset ]; then
+  ARGS+=(--thinking-token-budget "$THINKING_BUDGET")
+fi
+if [ "$PREFIX_CACHE_MB" != auto ]; then
+  ARGS+=(--prefix-cache-mb "$PREFIX_CACHE_MB")
+fi
+if [ "$PREFIX_SYSTEM_MAP" -gt 0 ]; then
+  ARGS+=(--prefix-cache-system-map "$PREFIX_SYSTEM_MAP")
+fi
+if [ "$LOG_REQUESTS" = true ]; then
+  ARGS+=(--log-requests)
 fi
 if [ -n "$EXTRA_ARGS" ]; then
   read -r -a EXTRA_ARR <<<"$EXTRA_ARGS"

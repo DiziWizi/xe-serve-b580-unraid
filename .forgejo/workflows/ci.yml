@@ -74,7 +74,10 @@ jobs:
           echo "$out" | grep -q -- '--mtp-k 3'
           echo "$out" | grep -q -- '--vision /models/PLE/qwen4_vision.safetensors'
           echo "$out" | grep -q -- '--vision-residency ram'
+          echo "$out" | grep -q -- '--served-model-name qwen4'
+          echo "$out" | grep -q -- '--ngram-cache-mb 256'
           ! echo "$out" | grep -q -- '--no-vision'
+          ! echo "$out" | grep -q -- '--log-requests'
 
       - name: Smoke - entrypoint dry run (3.17 + INT8 PLE)
         run: |
@@ -89,3 +92,17 @@ jobs:
           out3="$(docker run --rm -e XES_DRY_RUN=1 -e XES_MAX_SEQ=524288 -e XES_KV_QUANT=int8 xe-serve-b580-unraid:ci 2>/dev/null)"
           echo "$out3" | grep -q -- '--max-seq 524288'
           echo "$out3" | grep -q -- '--kv-quant int4'
+          out4="$(docker run --rm -e XES_DRY_RUN=1 -e XES_MAX_CONCURRENT=2 -e XES_LOG_REQUESTS=true \
+            -e XES_SERVED_MODEL_NAME=qwen4-local -e XES_REASONING_EFFORT=high -e XES_THINKING_BUDGET=4096 \
+            -e XES_PREFIX_CACHE_MB=4096 -e XES_PREFIX_SYSTEM_MAP=2 -e XES_PREFIX_NVME=true \
+            -e XES_PREFIX_NVME_GB=64 -e XES_NGRAM_CACHE_MB=2048 xe-serve-b580-unraid:ci)"
+          echo "$out4"
+          echo "$out4" | grep -q -- '--log-requests'
+          echo "$out4" | grep -q -- '--served-model-name qwen4-local'
+          echo "$out4" | grep -q -- '--reasoning-effort high'
+          echo "$out4" | grep -q -- '--thinking-token-budget 4096'
+          echo "$out4" | grep -q -- '--prefix-cache-mb 4096'
+          echo "$out4" | grep -q -- '--prefix-cache-system-map 2'
+          echo "$out4" | grep -q -- '--prefix-cache-nvme-gb 64'
+          echo "$out4" | grep -q -- '--ngram-cache-mb 2048'
+          ! docker run --rm -e XES_DRY_RUN=1 -e XES_LOG_REQUESTS=true xe-serve-b580-unraid:ci 2>/dev/null

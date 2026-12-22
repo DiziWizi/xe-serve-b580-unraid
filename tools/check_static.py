@@ -125,8 +125,8 @@ def check_dockerfile() -> list[str]:
         errs.append("Dockerfile entrypoint missing")
     if "CMD []" not in text:
         errs.append("Dockerfile must clear the inherited CMD (CMD [])")
-    if "start-period=3600s" not in text:
-        errs.append("healthcheck start-period must allow the first-run download")
+    if "start-period=14400s" not in text:
+        errs.append("healthcheck start-period must be 14400s (4 h grace for the first-run download)")
     arg = re.search(r"ARG UPSTREAM_IMAGE=ghcr\.io/sergiiob/xe-serve:(v[0-9.]+)@sha256:([0-9a-f]{64})", text)
     if not arg:
         errs.append("Dockerfile UPSTREAM_IMAGE ARG missing/invalid")

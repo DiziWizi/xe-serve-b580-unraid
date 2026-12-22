@@ -54,6 +54,12 @@ def main() -> int:
     expect(ts, "--vision-residency", "ram", "default vision on")
     assert "--no-vision" not in ts
     assert "--prefix-cache" in ts
+    expect(ts, "--ngram-cache-mb", "256", "default")
+    expect(ts, "--served-model-name", "qwen4", "default")
+    for absent in ("--reasoning-effort", "--no-think", "--thinking-token-budget",
+                   "--prefix-cache-mb", "--prefix-cache-system-map", "--prefix-cache-nvme-gb",
+                   "--log-requests"):
+        assert absent not in ts, absent
     assert "--no-mtp" not in ts
     assert "--api-key" not in ts
 
@@ -72,6 +78,26 @@ def main() -> int:
     # Vision off (explicit override).
     ts = tokens(run({"XES_VISION": "false"}))
     assert "--no-vision" in ts and "--vision" not in ts
+
+    # Agent / prefix-cache / observability knobs.
+    ts = tokens(run({
+        "XES_SERVED_MODEL_NAME": "qwen4-local", "XES_REASONING_EFFORT": "high",
+        "XES_THINKING_BUDGET": "4096", "XES_PREFIX_CACHE_MB": "4096",
+        "XES_PREFIX_SYSTEM_MAP": "2", "XES_PREFIX_NVME": "true", "XES_PREFIX_NVME_GB": "64",
+        "XES_NGRAM_CACHE_MB": "2048", "XES_MAX_CONCURRENT": "2", "XES_LOG_REQUESTS": "true",
+    }))
+    expect(ts, "--served-model-name", "qwen4-local", "served-name")
+    expect(ts, "--reasoning-effort", "high", "effort")
+    expect(ts, "--thinking-token-budget", "4096", "budget")
+    expect(ts, "--prefix-cache-mb", "4096", "prefix-ram")
+    expect(ts, "--prefix-cache-system-map", "2", "system-map")
+    expect(ts, "--prefix-cache-nvme-gb", "64", "nvme-gb")
+    expect(ts, "--ngram-cache-mb", "2048", "ngram-cache")
+    expect(ts, "--max-concurrent", "2", "max-conc 2")
+    assert "--log-requests" in ts
+
+    ts = tokens(run({"XES_REASONING_EFFORT": "off"}))
+    assert "--no-think" in ts and "--reasoning-effort" not in ts
 
     # Long context coerces KV quant to int4 (int8/bf16 cannot fit on 12 GB).
     ts = tokens(run({"XES_MAX_SEQ": "262144", "XES_KV_QUANT": "int8"}))
@@ -121,7 +147,12 @@ def main() -> int:
     # Invalid values fail closed.
     for bad in ({"XES_MODEL": "9"}, {"XES_KV_QUANT": "fp8"}, {"XES_MAX_SEQ": "12"},
                 {"XE_MOE_HOST_GB": "lots"}, {"XES_PLE_BIG": "maybe"}, {"XES_MTP_K": "9"},
-                {"XES_MAX_CONCURRENT": "0"}, {"XES_MAX_CONCURRENT": "nine"}, {"XES_PREFILL_SLICE": "17"}):
+                {"XES_MAX_CONCURRENT": "0"}, {"XES_MAX_CONCURRENT": "nine"}, {"XES_PREFILL_SLICE": "17"},
+                {"XES_LOG_REQUESTS": "true"},  # needs max-concurrent >= 2
+                {"XES_SERVED_MODEL_NAME": "bad name"},
+                {"XES_REASONING_EFFORT": "max"}, {"XES_THINKING_BUDGET": "lots"},
+                {"XES_PREFIX_CACHE_MB": "300000"}, {"XES_PREFIX_SYSTEM_MAP": "999"},
+                {"XES_NGRAM_CACHE_MB": "8"}, {"XES_PREFIX_NVME_GB": "0"}):
         p = run(bad)
         assert p.returncode != 0, f"expected failure for {bad}"
 

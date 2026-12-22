@@ -24,6 +24,14 @@ ENV HOME=/data \
     XES_MAX_CONCURRENT=1 \
     XES_PREFILL_SLICE=0 \
     XES_PREFIX_NVME=false \
+    XES_SERVED_MODEL_NAME=qwen4 \
+    XES_REASONING_EFFORT=default \
+    XES_THINKING_BUDGET=unset \
+    XES_PREFIX_CACHE_MB=auto \
+    XES_PREFIX_SYSTEM_MAP=0 \
+    XES_PREFIX_NVME_GB=32 \
+    XES_NGRAM_CACHE_MB=256 \
+    XES_LOG_REQUESTS=false \
     XE_HC_G32=0
 
 COPY entrypoint.sh /opt/xe-serve-unraid/entrypoint.sh
@@ -40,8 +48,9 @@ LABEL org.opencontainers.image.title="xe-serve-b580-unraid" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 EXPOSE 8000
-# A first start can download ~29 GB of weights; do not mark unhealthy meanwhile.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=3600s --retries=3 \
+# A first start can download ~30 GB of weights; 4 h grace keeps Docker/Unraid
+# from reporting Unhealthy while the model is still being provisioned.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=14400s --retries=3 \
   CMD curl -fsS --max-time 4 http://127.0.0.1:8000/health || exit 1
 
 ENTRYPOINT ["/opt/xe-serve-unraid/entrypoint.sh"]
