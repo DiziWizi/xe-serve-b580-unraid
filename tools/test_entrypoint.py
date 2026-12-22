@@ -54,11 +54,15 @@ def main() -> int:
     expect(ts, "--vision-residency", "ram", "default vision on")
     assert "--no-vision" not in ts
     assert "--prefix-cache" in ts
-    expect(ts, "--ngram-cache-mb", "256", "default")
+    expect(ts, "--ngram-cache-mb", "2048", "default")
     expect(ts, "--served-model-name", "qwen4", "default")
-    for absent in ("--reasoning-effort", "--no-think", "--thinking-token-budget",
-                   "--prefix-cache-mb", "--prefix-cache-system-map", "--prefix-cache-nvme-gb",
-                   "--log-requests"):
+    expect(ts, "--thinking-token-budget", "8192", "default")
+    expect(ts, "--prefix-cache-mb", "4096", "default")
+    expect(ts, "--prefix-cache-system-map", "2", "default")
+    expect(ts, "--prefix-cache-nvme-dir", "/data/prefix", "default")
+    expect(ts, "--prefix-cache-nvme-gb", "32", "default")
+    for absent in ("--reasoning-effort", "--no-think", "--log-requests", "--max-concurrent",
+                   "--prefill-layer-slice"):
         assert absent not in ts, absent
     assert "--no-mtp" not in ts
     assert "--api-key" not in ts
@@ -115,14 +119,12 @@ def main() -> int:
     expect(ts, "--model", "/models/Qwen4-35B-A3B-exl3-4.17", "4.17")
     expect(ts, "--moe-hot-profile", "/data/qwen4-exl3-4.17.xeh1", "4.17")
 
-    # New advanced knobs are omitted at their defaults, present when set.
-    ts = tokens(run())
-    for absent in ("--max-concurrent", "--prefill-layer-slice", "--prefix-cache-nvme-dir"):
-        assert absent not in ts, absent
-    ts = tokens(run({"XES_MAX_CONCURRENT": "2", "XES_PREFILL_SLICE": "2", "XES_PREFIX_NVME": "true"}))
+    # Optional knobs are omitted when disabled, present when set.
+    ts = tokens(run({"XES_MAX_CONCURRENT": "2", "XES_PREFILL_SLICE": "2"}))
     expect(ts, "--max-concurrent", "2", "max-conc")
     expect(ts, "--prefill-layer-slice", "2", "slice")
-    expect(ts, "--prefix-cache-nvme-dir", "/data/prefix", "prefix-nvme")
+    ts = tokens(run({"XES_PREFIX_NVME": "false"}))
+    assert "--prefix-cache-nvme-dir" not in ts and "--prefix-cache-nvme-gb" not in ts
 
     # MTP off.
     ts = tokens(run({"XES_MTP_K": "0"}))

@@ -70,14 +70,14 @@ serves on port 8000 (`/health`, `/v1/chat/completions`, `/v1/messages`).
 | `XES_VISION` | `true` | Image/video input; downloads the 852 MiB BF16 sidecar and passes `--vision <path> --vision-residency ram` |
 | `XES_MAX_CONCURRENT` | `1` | Concurrent request slots (1..8); values > 1 add `--max-concurrent N` |
 | `XES_PREFILL_SLICE` | `0` | 0 = engine default; > 0 adds `--prefill-layer-slice N` |
-| `XES_PREFIX_NVME` | `false` | `true` adds `--prefix-cache-nvme-dir /data/prefix` and `--prefix-cache-nvme-gb` (persistent prefix cache) |
+| `XES_PREFIX_NVME` | `true` | `true` adds `--prefix-cache-nvme-dir /data/prefix` and `--prefix-cache-nvme-gb` (persistent prefix cache) |
 | `XES_PREFIX_NVME_GB` | `32` | Shared GiB cap for the NVMe prefix cache (1..4096) |
-| `XES_PREFIX_CACHE_MB` | `auto` | Tier-2 host-RAM prefix-cache budget: `auto` or 0..262144 MB (adds `--prefix-cache-mb`) |
-| `XES_PREFIX_SYSTEM_MAP` | `0` | Pin up to N system-prompt base snapshots in Tier-2 RAM (0..256; adds `--prefix-cache-system-map` when > 0) |
-| `XES_NGRAM_CACHE_MB` | `256` | PLE table row cache in MB (16..16384; `--ngram-cache-mb`) |
+| `XES_PREFIX_CACHE_MB` | `4096` | Tier-2 host-RAM prefix-cache budget: `auto` or 0..262144 MB (adds `--prefix-cache-mb`) |
+| `XES_PREFIX_SYSTEM_MAP` | `2` | Pin up to N system-prompt base snapshots in Tier-2 RAM (0..256; adds `--prefix-cache-system-map` when > 0) |
+| `XES_NGRAM_CACHE_MB` | `2048` | PLE table row cache in MB (16..16384; `--ngram-cache-mb`) |
 | `XES_SERVED_MODEL_NAME` | `qwen4` | Model id advertised by `/v1/models` and echoed in responses (`--served-model-name`) |
 | `XES_REASONING_EFFORT` | `default` | `default`, `low`, `medium`, `high`, `xhigh` or `off` (`--reasoning-effort`; `off` = `--no-think`) |
-| `XES_THINKING_BUDGET` | `unset` | Integer thinking-token cap (`--thinking-token-budget`), or `unset` to pass nothing |
+| `XES_THINKING_BUDGET` | `8192` | Integer thinking-token cap (`--thinking-token-budget`), or `unset` to pass nothing |
 | `XES_LOG_REQUESTS` | `false` | `true` adds `--log-requests`; requires `XES_MAX_CONCURRENT` >= 2 |
 | `XES_AUTO` | `false` | Run `xe-serve run` (auto profile) instead of the pinned recipe |
 | `XES_DOWNLOAD` | `true` | `false` = skip downloads, require pre-seeded `/models` |

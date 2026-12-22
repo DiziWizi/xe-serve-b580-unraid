@@ -75,7 +75,12 @@ jobs:
           echo "$out" | grep -q -- '--vision /models/PLE/qwen4_vision.safetensors'
           echo "$out" | grep -q -- '--vision-residency ram'
           echo "$out" | grep -q -- '--served-model-name qwen4'
-          echo "$out" | grep -q -- '--ngram-cache-mb 256'
+          echo "$out" | grep -q -- '--ngram-cache-mb 2048'
+          echo "$out" | grep -q -- '--thinking-token-budget 8192'
+          echo "$out" | grep -q -- '--prefix-cache-mb 4096'
+          echo "$out" | grep -q -- '--prefix-cache-system-map 2'
+          echo "$out" | grep -q -- '--prefix-cache-nvme-dir /data/prefix'
+          echo "$out" | grep -q -- '--prefix-cache-nvme-gb 32'
           ! echo "$out" | grep -q -- '--no-vision'
           ! echo "$out" | grep -q -- '--log-requests'
 
