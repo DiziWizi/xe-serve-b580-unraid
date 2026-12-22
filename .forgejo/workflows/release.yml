@@ -110,11 +110,14 @@ jobs:
           docker version || true
           docker buildx version || true
           printf '%s' "${REGISTRY_TOKEN}" | docker login "${HOST}" -u "${REGISTRY_USERNAME}" --password-stdin
+          # The runner's default 'docker' buildx driver cannot emit attestations; use a container builder.
+          docker buildx create --use --name xe-serve-builder || docker buildx use xe-serve-builder
           docker buildx build --platform linux/amd64 --provenance=mode=max --sbom=true \
             --build-arg XES_WRAPPER_VERSION="${VERSION}" \
             -t "${IMG}:${TAG}" -t "${IMG}:latest" --push .
           if [ -n "${GHCR_TOKEN:-}" ]; then
             printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USERNAME}" --password-stdin
+            docker buildx use xe-serve-builder
             docker buildx build --platform linux/amd64 --provenance=mode=max --sbom=true \
               --build-arg XES_WRAPPER_VERSION="${VERSION}" \
               -t "ghcr.io/diziwizi/xe-serve-b580-unraid:${TAG}" \
