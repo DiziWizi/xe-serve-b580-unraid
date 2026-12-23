@@ -108,11 +108,16 @@ python3 tools/upstream_watch.py --dry-run
 
 Forgejo workflows (`.forgejo/workflows`): `ci.yml` (static checks, manifest verification, image
 build and smoke), `release.yml` (tag → Forgejo release with template/icon/manifest/checksums +
-image push), `upstream-watch.yml` (daily PR when xe-serve releases). The GitHub mirror also has
-`.github/workflows/ghcr.yml` to publish the GHCR image on tag pushes. The GitHub mirror is kept in
-sync by a Forgejo push mirror (branches and tags, sync on commit), so push to Forgejo only.
+image push), `upstream-watch.yml` (daily PR when xe-serve releases), and `deps.yml` (weekly
+Mondays 03:17 UTC plus manual dispatch, ADR 0001: bumps the pinned upstream xe-serve image when a
+newer release exists, runs the full validation, audits the pinned upstream image with pinned Trivy
+v0.77.0, then opens/updates a `deps/weekly` PR or a tracking issue; releases stay manual). The
+GitHub mirror also has `.github/workflows/ghcr.yml` to publish the GHCR image on tag pushes. The
+GitHub mirror is kept in sync by a Forgejo push mirror (branches and tags, sync on commit), so push
+to Forgejo only.
 Repo secrets expected in Forgejo: `RELEASE_TOKEN` (also registry login token), `REGISTRY_USERNAME`,
-optionally `GHCR_TOKEN` and `GHCR_USERNAME`.
+`DEPS_TOKEN` (optional, repo-write token for the weekly dependency PR/issue; falls back to
+`RELEASE_TOKEN`), and optionally `GHCR_TOKEN` and `GHCR_USERNAME`.
 
 Note: CI runners have no Intel GPU — the GPU smoke test is manual (see the app doc: `doctor`, `/health`,
 one prompt, and the decode tok/s in the request log). Never claim a GPU step ran in CI.

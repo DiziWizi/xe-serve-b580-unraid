@@ -1,0 +1,262 @@
+name: Weekly dependencies
+
+# Weekly dependency check: compares the pinned upstream xe-serve image
+# (UPSTREAM_VERSION / UPSTREAM_DIGEST / Dockerfile ARG UPSTREAM_IMAGE) with the
+# latest GitHub release and GHCR digest, bumps the three files when newer, runs
+# the repository's validation (static checks, argv tests, provisioning fixtures,
+# HF manifest verification, image build and smoke), and audits the pinned
+# upstream image with a pinned Trivy. Opens or updates a PR (deps/weekly -> main)
+# only when validation and the audit pass. Failures update a tracking issue
+# instead of pushing. Release tags stay manual: merging the PR never creates a
+# tag or release.
+#
+# This repository has no package manifest or lockfile: its only auto-updatable
+# dependency is the pinned upstream image; model weights in models.manifest.tsv
+# are immutable commit pins verified by tools/verify_manifest.py (see ADR 0001).
+#
+# Trivy gate: fixable CRITICAL vulnerabilities in the pinned upstream image.
+# The pinned upstream carries a small set of fixable HIGH findings in its
+# Ubuntu/pebble base that this wrapper cannot fix; they are documented in ADR
+# 0001 and are not part of the blocking gate.
+#
+# Needs a repository secret DEPS_TOKEN with repository write access (falls back
+# to RELEASE_TOKEN, then the workflow token). Tokens are only used for the
+# API/git calls in the report step and are never printed.
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-deps
+  cancel-in-progress: false
+
+jobs:
+  deps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TRIVY_VERSION: "0.77.0"
+      TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check upstream xe-serve pin and update when newer
+        id: update
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_OUTPUT" <<'PY' 2>&1 | tee "${RUNNER_TEMP}/update.log"
+          import json
+          import pathlib
+          import re
+          import sys
+          import urllib.request
+
+          out_path = sys.argv[1]
+
+
+          def set_out(key, value):
+              with open(out_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"{key}={value}\n")
+
+
+          ROOT = pathlib.Path(".")
+          current = (ROOT / "UPSTREAM_VERSION").read_text(encoding="utf-8").strip()
+          current_digest = (ROOT / "UPSTREAM_DIGEST").read_text(encoding="utf-8").strip()
+          print(f"pinned upstream xe-serve: {current} ({current_digest})", flush=True)
+          print("no package manifest or lockfile in this repository; the pinned "
+                "upstream image is the only auto-updatable dependency.", flush=True)
+
+
+          def get_json(url):
+              req = urllib.request.Request(
+                  url, headers={"User-Agent": "xe-serve-b580-unraid-weekly-deps"}
+              )
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  return json.load(resp)
+
+
+          def ghcr_digest(tag):
+              tok_url = f"https://ghcr.io/token?service=ghcr.io&scope=repository:sergiiob/xe-serve:pull"
+              token = get_json(tok_url)["token"]
+              req = urllib.request.Request(
+                  f"https://ghcr.io/v2/sergiiob/xe-serve/manifests/{tag}", method="HEAD"
+              )
+              req.add_header("Authorization", f"Bearer {token}")
+              req.add_header(
+                  "Accept",
+                  ", ".join([
+                      "application/vnd.oci.image.index.v1+json",
+                      "application/vnd.docker.distribution.manifest.list.v2+json",
+                      "application/vnd.oci.image.manifest.v1+json",
+                      "application/vnd.docker.distribution.manifest.v2+json",
+                  ]),
+              )
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  digest = resp.headers.get("docker-content-digest", "")
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""):
+                  raise RuntimeError(f"could not resolve GHCR digest for v{tag} (got {digest!r})")
+              return digest
+
+
+          def version_key(tag):
+              return tuple(int(part) for part in tag.lstrip("v").split(".")[:3])
+
+
+          latest_tag = ""
+          try:
+              release = get_json(
+                  "https://api.github.com/repos/SergiioB/xe-serve/releases/latest"
+              )
+              latest_tag = str(release.get("tag_name") or "")
+              if not re.fullmatch(r"v\d+\.\d+\.\d+", latest_tag):
+                  raise ValueError(f"unexpected release tag {latest_tag!r}")
+              print(f"upstream latest release: {latest_tag}", flush=True)
+          except Exception as exc:  # noqa: BLE001 - network/parse failures are non-fatal
+              print(f"warning: could not check the latest xe-serve release: {exc}; "
+                    f"continuing with pinned {current}", flush=True)
+              latest_tag = ""
+
+          bumped = False
+          if latest_tag and version_key(latest_tag) > version_key(current):
+              digest = ""
+              try:
+                  digest = ghcr_digest(latest_tag)
+              except Exception as exc:  # noqa: BLE001 - network failures are non-fatal
+                  print(f"warning: could not resolve GHCR digest for {latest_tag}: {exc}; "
+                        f"continuing with pinned {current}", flush=True)
+              if digest:
+                  print(f"newer upstream release: {current} -> {latest_tag} ({digest})", flush=True)
+                  (ROOT / "UPSTREAM_VERSION").write_text(latest_tag + "\n", encoding="utf-8")
+                  (ROOT / "UPSTREAM_DIGEST").write_text(digest + "\n", encoding="utf-8")
+                  dockerfile = ROOT / "Dockerfile"
+                  text = dockerfile.read_text(encoding="utf-8")
+                  new_line = f"ARG UPSTREAM_IMAGE=ghcr.io/sergiiob/xe-serve:{latest_tag}@{digest}"
+                  new_text, count = re.subn(
+                      r"ARG UPSTREAM_IMAGE=ghcr\.io/sergiiob/xe-serve:[^\s]+",
+                      new_line,
+                      text,
+                      count=1,
+                  )
+                  if count != 1:
+                      raise SystemExit("Dockerfile UPSTREAM_IMAGE ARG not found")
+                  dockerfile.write_text(new_text, encoding="utf-8")
+                  bumped = True
+
+          if bumped:
+              set_out("bumped", "true")
+              set_out("current", current)
+              set_out("old_digest", current_digest)
+              set_out("latest", latest_tag)
+              set_out("digest", digest)
+          else:
+              set_out("bumped", "false")
+              if latest_tag and version_key(latest_tag) <= version_key(current):
+                  print(f"up to date: pinned {current}, upstream latest {latest_tag}", flush=True)
+          PY
+          if git diff --quiet -- UPSTREAM_VERSION UPSTREAM_DIGEST Dockerfile; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream pin is current; no dependency changes to validate."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git --no-pager diff --stat -- UPSTREAM_VERSION UPSTREAM_DIGEST Dockerfile >> "${RUNNER_TEMP}/update.log"
+            git --no-pager diff -- UPSTREAM_VERSION UPSTREAM_DIGEST Dockerfile >> "${RUNNER_TEMP}/update.log"
+          fi
+
+      - name: Validate upstream pin update
+        id: validate
+        if: steps.update.outputs.changed == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "== bash -n entrypoint.sh =="
+            bash -n entrypoint.sh
+            if command -v shellcheck >/dev/null 2>&1; then
+              echo "== shellcheck =="
+              shellcheck -S warning entrypoint.sh
+            else
+              echo "shellcheck not available on this runner; skipped"
+            fi
+            echo "== template, manifest and Dockerfile pin checks =="
+            python3 tools/check_static.py
+            echo "== entrypoint argv tests =="
+            python3 tools/test_entrypoint.py
+            echo "== provisioning integration test =="
+            python3 tools/test_provisioning.py
+            echo "== pinned Hugging Face manifest verification =="
+            python3 tools/verify_manifest.py
+            echo "== container image build =="
+            docker buildx build --load --provenance=false --sbom=false --platform linux/amd64 -t xe-serve-b580-unraid:deps .
+            echo "== image smoke: engine version and kernel pack =="
+            docker run --rm xe-serve-b580-unraid:deps --version
+            kernels="$(docker run --rm --entrypoint sh xe-serve-b580-unraid:deps -c 'find /opt/xe-serve/kernels -maxdepth 1 -type f | wc -l')"
+            echo "kernel pack files: ${kernels}"
+            [ "${kernels}" -ge 100 ]
+            echo "== image smoke: entrypoint dry run (default recipe) =="
+            out="$(docker run --rm -e XES_DRY_RUN=1 xe-serve-b580-unraid:deps)"
+            echo "$out"
+            echo "$out" | grep -q -- '--model /models/Qwen4-35B-A3B-exl3-3.65'
+            echo "$out" | grep -q -- '--ngram-residency nvme'
+            echo "$out" | grep -q -- '--kv-quant int4'
+            echo "$out" | grep -q -- '--max-seq 262144'
+            echo "$out" | grep -q -- '--mtp-k 3'
+            echo "$out" | grep -q -- '--vision /models/PLE/qwen4_vision.safetensors'
+            echo "$out" | grep -q -- '--served-model-name qwen4'
+            echo "validation passed"
+          } 2>&1 | tee "${RUNNER_TEMP}/validate.log"
+
+      - name: Audit pinned upstream image with Trivy
+        id: audit
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "== install Trivy v${TRIVY_VERSION} =="
+            trivy_dir="${RUNNER_TEMP}/trivy-${TRIVY_VERSION}"
+            mkdir -p "${trivy_dir}"
+            curl -fsSL --retry 5 --retry-delay 3 -o "${trivy_dir}/trivy.tar.gz" \
+              "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+            echo "${TRIVY_SHA256}  ${trivy_dir}/trivy.tar.gz" | sha256sum -c -
+            tar -xzf "${trivy_dir}/trivy.tar.gz" -C "${trivy_dir}" trivy
+            "${trivy_dir}/trivy" --version
+            ref="ghcr.io/sergiiob/xe-serve:$(tr -d '\r\n' < UPSTREAM_VERSION)@$(tr -d '\r\n' < UPSTREAM_DIGEST)"
+            echo "== Trivy image audit (CRITICAL, fixed-only gate): ${ref} =="
+            TRIVY_CACHE_DIR="${trivy_dir}/cache" "${trivy_dir}/trivy" image \
+              --image-src remote --scanners vuln \
+              --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress "${ref}"
+            echo "audit gate passed: no fixable CRITICAL vulnerabilities in the pinned upstream image"
+          } 2>&1 | tee "${RUNNER_TEMP}/audit.log"
+
+      - name: Report results
+        if: always()
+        shell: bash
+        env:
+          DEPS_TOKEN: ${{ secrets.DEPS_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATE_OUTCOME: ${{ steps.update.outcome }}
+          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
+          AUDIT_OUTCOME: ${{ steps.audit.outcome }}
+          CHANGED: ${{ steps.update.outputs.changed }}
+          UPSTREAM_BUMPED: ${{ steps.update.outputs.bumped }}
+          UPSTREAM_CURRENT: ${{ steps.update.outputs.current }}
+          UPSTREAM_OLD_DIGEST: ${{ steps.update.outputs.old_digest }}
+          UPSTREAM_LATEST: ${{ steps.update.outputs.latest }}
+          UPSTREAM_DIGEST: ${{ steps.update.outputs.digest }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          bash .forgejo/scripts/weekly_deps_report.sh
