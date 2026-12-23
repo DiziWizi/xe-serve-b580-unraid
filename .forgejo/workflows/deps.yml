@@ -4,11 +4,12 @@ name: Weekly dependencies
 # (UPSTREAM_VERSION / UPSTREAM_DIGEST / Dockerfile ARG UPSTREAM_IMAGE) with the
 # latest GitHub release and GHCR digest, bumps the three files when newer, runs
 # the repository's validation (static checks, argv tests, provisioning fixtures,
-# HF manifest verification, image build and smoke), and audits the pinned
-# upstream image with a pinned Trivy. Opens or updates a PR (deps/weekly -> main)
-# only when validation and the audit pass. Failures update a tracking issue
-# instead of pushing. Release tags stay manual: merging the PR never creates a
-# tag or release.
+# HF manifest verification, image build and smoke), and audits the wrapper image
+# built from the pinned upstream with a pinned Trivy (docker-daemon transport,
+# so no extra registry auth is needed). Opens or updates a PR (deps/weekly ->
+# main) only when validation and the audit pass. Failures update a tracking
+# issue instead of pushing. Release tags stay manual: merging the PR never
+# creates a tag or release.
 #
 # This repository has no package manifest or lockfile: its only auto-updatable
 # dependency is the pinned upstream image; model weights in models.manifest.tsv
@@ -217,13 +218,15 @@ jobs:
             echo "validation passed"
           } 2>&1 | tee "${RUNNER_TEMP}/validate.log"
 
-      - name: Audit pinned upstream image with Trivy
+      - name: Audit wrapper image with Trivy
         id: audit
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           {
+            echo "== build wrapper image from the pinned upstream =="
+            docker buildx build --load --provenance=false --sbom=false --platform linux/amd64 -t xe-serve-b580-unraid:audit .
             echo "== install Trivy v${TRIVY_VERSION} =="
             trivy_dir="${RUNNER_TEMP}/trivy-${TRIVY_VERSION}"
             mkdir -p "${trivy_dir}"
@@ -232,12 +235,11 @@ jobs:
             echo "${TRIVY_SHA256}  ${trivy_dir}/trivy.tar.gz" | sha256sum -c -
             tar -xzf "${trivy_dir}/trivy.tar.gz" -C "${trivy_dir}" trivy
             "${trivy_dir}/trivy" --version
-            ref="ghcr.io/sergiiob/xe-serve:$(tr -d '\r\n' < UPSTREAM_VERSION)@$(tr -d '\r\n' < UPSTREAM_DIGEST)"
-            echo "== Trivy image audit (CRITICAL, fixed-only gate): ${ref} =="
+            echo "== Trivy image audit (docker daemon, CRITICAL, fixed-only gate): xe-serve-b580-unraid:audit =="
             TRIVY_CACHE_DIR="${trivy_dir}/cache" "${trivy_dir}/trivy" image \
-              --image-src remote --scanners vuln \
-              --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress "${ref}"
-            echo "audit gate passed: no fixable CRITICAL vulnerabilities in the pinned upstream image"
+              --image-src docker --scanners vuln \
+              --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress xe-serve-b580-unraid:audit
+            echo "audit gate passed: no fixable CRITICAL vulnerabilities in the wrapper image built from the pinned upstream"
           } 2>&1 | tee "${RUNNER_TEMP}/audit.log"
 
       - name: Report results
