@@ -3,7 +3,7 @@
 #   https://github.com/SergiioB/xe-serve
 # Downloads pinned Qwen4-35B-A3B weights on first start, maps Unraid template
 # variables to the Arc B580 recipe, then execs the engine.
-ARG UPSTREAM_IMAGE=ghcr.io/sergiiob/xe-serve:v0.18.0@sha256:472c2b59bafd36fada6afb4c3f674bb00265adc7031ccd06875957eba393d7a0
+ARG UPSTREAM_IMAGE=ghcr.io/sergiiob/xe-serve:v0.20.1@sha256:3c23a2ea4ed11bb29e185152f3c05b46865295359b53ff0123bf2ed8de4ee343
 FROM ${UPSTREAM_IMAGE}
 
 USER root
